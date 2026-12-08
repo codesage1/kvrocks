@@ -52,21 +52,30 @@ struct FullIndexScanExecutor : ExecutorNode {
       iter->Seek(ns_key);
     }
 
-    while (!iter->Valid() || !iter->key().starts_with(ns_key)) {
-      prefix_iter++;
-      if (prefix_iter == scan->index->info->prefixes.end()) {
-        return end;
+    const auto type = static_cast<RedisType>(scan->index->info->metadata.on_data_type);
+    while (true) {
+      if (!iter->Valid() || !iter->key().starts_with(ns_key)) {
+        if (++prefix_iter == scan->index->info->prefixes.end()) {
+          return end;
+        }
+        ns_key = NSKey(*prefix_iter);
+        iter->Seek(ns_key);
+        continue;
       }
 
-      ns_key = NSKey(*prefix_iter);
-      iter->Seek(ns_key);
+      Metadata metadata(kRedisNone, false);
+      auto status = metadata.Decode(iter->value());
+      if (!status.ok()) return {Status::NotOK, status.ToString()};
+      if (metadata.Type() != type || metadata.Expired()) {
+        iter->Next();
+        continue;
+      }
+
+      auto [_, key] = ExtractNamespaceKey(iter->key(), ctx->storage->IsSlotIdEncoded());
+      auto key_str = key.ToString();
+      iter->Next();
+      return RowType{std::move(key_str), {}, scan->index->info};
     }
-
-    auto [_, key] = ExtractNamespaceKey(iter->key(), ctx->storage->IsSlotIdEncoded());
-    auto key_str = key.ToString();
-
-    iter->Next();
-    return RowType{key_str, {}, scan->index->info};
   }
 };
 

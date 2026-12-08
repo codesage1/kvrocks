@@ -33,6 +33,7 @@
 #include "string_util.h"
 #include "test_base.h"
 #include "types/redis_json.h"
+#include "types/redis_string.h"
 
 using namespace kqir;
 
@@ -362,6 +363,21 @@ TEST_F(PlanExecutorTestC, FullIndexScan) {
     ASSERT_EQ(NextRow(ctx).key, "test4:g");
     ASSERT_EQ(ctx.Next().GetValue(), exe_end);
   }
+}
+
+TEST_F(PlanExecutorTestC, FullIndexScanSkipsExpiredAndWrongTypeKeys) {
+  ASSERT_TRUE(json_->Set(*ctx_, "test2:a", "$", "{}").ok());
+  ASSERT_TRUE(json_->Expire(*ctx_, "test2:a", 1).ok());
+  redis::String string(storage_.get(), "search_ns");
+  ASSERT_TRUE(string.Set(*ctx_, "test2:b", "wrong type").ok());
+  ASSERT_TRUE(json_->Set(*ctx_, "test2:c", "$", "{}").ok());
+  ASSERT_TRUE(json_->Set(*ctx_, "test4:d", "$", "{}").ok());
+
+  auto op = std::make_unique<FullIndexScan>(std::make_unique<IndexRef>("ia", IndexI()));
+  auto ctx = ExecutorContext(op.get(), storage_.get());
+  EXPECT_EQ(NextRow(ctx).key, "test2:c");
+  EXPECT_EQ(NextRow(ctx).key, "test4:d");
+  EXPECT_EQ(ctx.Next().GetValue(), exe_end);
 }
 
 struct ScopedUpdate {
