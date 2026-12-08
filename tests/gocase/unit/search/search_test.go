@@ -290,6 +290,29 @@ func TestSearchTag(t *testing.T) {
 	})
 }
 
+func TestSearchRenameOverIndexedHash(t *testing.T) {
+	srv := util.StartServer(t, map[string]string{})
+	defer srv.Close()
+	rdb := srv.NewClient()
+	defer func() { require.NoError(t, rdb.Close()) }()
+	ctx := context.Background()
+
+	require.NoError(t, rdb.Do(ctx, "FT.CREATE", "renameidx", "ON", "HASH", "PREFIX", 1, "rename:doc:",
+		"SCHEMA", "tag", "TAG").Err())
+	require.NoError(t, rdb.HSet(ctx, "rename:doc:a", "tag", "food").Err())
+	tags, err := rdb.Do(ctx, "FT.TAGVALS", "renameidx", "tag").StringSlice()
+	require.NoError(t, err)
+	require.Equal(t, []string{"food"}, tags)
+
+	require.NoError(t, rdb.Set(ctx, "rename:source", "replacement", 0).Err())
+	require.NoError(t, rdb.Rename(ctx, "rename:source", "rename:doc:a").Err())
+	require.Equal(t, "replacement", rdb.Get(ctx, "rename:doc:a").Val())
+
+	tags, err = rdb.Do(ctx, "FT.TAGVALS", "renameidx", "tag").StringSlice()
+	require.NoError(t, err)
+	require.Empty(t, tags)
+}
+
 func TestSearchNumeric(t *testing.T) {
 	srv := util.StartServer(t, map[string]string{})
 	defer srv.Close()

@@ -343,7 +343,12 @@ Status IndexUpdater::UpdateIndex(engine::Context &ctx, const std::string &field,
 }
 
 Status IndexUpdater::Update(engine::Context &ctx, const FieldValues &original, std::string_view key) {
-  auto current = GET_OR_RET(Record(ctx, key));
+  auto recorded = Record(ctx, key);
+  if (!recorded && !recorded.Is<Status::TypeMismatched>()) {
+    return std::move(recorded).ToStatus();
+  }
+  // A key of another type no longer contributes fields to this index.
+  const auto current = recorded ? std::move(recorded).GetValue() : FieldValues{};
 
   for (const auto &[field, i] : info->fields) {
     if (i.metadata->noindex) {

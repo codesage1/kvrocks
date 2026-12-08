@@ -29,6 +29,7 @@
 #include "search/search_encoding.h"
 #include "storage/redis_metadata.h"
 #include "types/redis_hash.h"
+#include "types/redis_string.h"
 
 static auto T(const std::string& v) { return kqir::MakeValue<kqir::StringArray>(util::Split(v, ",")); }
 
@@ -161,6 +162,34 @@ TEST_F(IndexerTest, HashTag) {
     s3 = storage_->Get(*ctx_, ctx_->DefaultMultiGetOptions(), cfhandler, key, &val);
     ASSERT_TRUE(s3.IsNotFound());
   }
+}
+
+TEST_F(IndexerTest, RemovesPostingsWhenKeyChangesType) {
+  const std::string key = "idxtesthash:k1";
+  auto original = indexer.Record(*ctx_, key, ns);
+  ASSERT_TRUE(original);
+
+  redis::Hash hash(storage_.get(), ns);
+  uint64_t added = 0;
+  ASSERT_TRUE(hash.Set(*ctx_, key, "x", "food", &added).ok());
+  ASSERT_TRUE(hash.Set(*ctx_, key, "y", "42", &added).ok());
+  ASSERT_TRUE(indexer.Update(*ctx_, *original));
+
+  auto before_replacement = indexer.Record(*ctx_, key, ns);
+  ASSERT_TRUE(before_replacement);
+  auto* cf = storage_->GetCFHandle(ColumnFamilyID::Search);
+  const auto tag = redis::SearchKey(ns, "hashtest", "x").ConstructTagFieldData("food", key);
+  const auto number = redis::SearchKey(ns, "hashtest", "y").ConstructNumericFieldData(42, key);
+  std::string value;
+  ASSERT_TRUE(storage_->Get(*ctx_, ctx_->DefaultMultiGetOptions(), cf, tag, &value).ok());
+  ASSERT_TRUE(storage_->Get(*ctx_, ctx_->DefaultMultiGetOptions(), cf, number, &value).ok());
+
+  redis::String string(storage_.get(), ns);
+  ASSERT_TRUE(string.Set(*ctx_, key, "replacement").ok());
+  auto status = indexer.Update(*ctx_, *before_replacement);
+  ASSERT_TRUE(status.IsOK()) << status.Msg();
+  EXPECT_TRUE(storage_->Get(*ctx_, ctx_->DefaultMultiGetOptions(), cf, tag, &value).IsNotFound());
+  EXPECT_TRUE(storage_->Get(*ctx_, ctx_->DefaultMultiGetOptions(), cf, number, &value).IsNotFound());
 }
 
 TEST_F(IndexerTest, JsonTag) {
